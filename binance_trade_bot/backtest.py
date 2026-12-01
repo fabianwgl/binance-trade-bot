@@ -3,7 +3,46 @@ from datetime import datetime, timedelta
 from traceback import format_exc
 from typing import Dict
 
-from sqlitedict import SqliteDict
+import json
+import os
+import sqlite3
+
+
+class SqliteDict:
+    """JSON-backed SQLite key-value cache (replaces pickle-based sqlitedict CVE-2024-35515)."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self._conn = None
+
+    def _db(self) -> sqlite3.Connection:
+        if self._conn is None:
+            parent = os.path.dirname(self.path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            self._conn = sqlite3.connect(self.path)
+            self._conn.execute("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+        return self._conn
+
+    def get(self, key: str, default=None):
+        row = self._db().execute("SELECT value FROM kv WHERE key = ?", (key,)).fetchone()
+        return json.loads(row[0]) if row is not None else default
+
+    def __setitem__(self, key: str, value):
+        self._db().execute(
+            "INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, json.dumps(value)),
+        )
+
+    def commit(self):
+        if self._conn is not None:
+            self._conn.commit()
+
+    def close(self):
+        if self._conn is not None:
+            self._conn.close()
+            self._conn = None
+
 
 from .binance_api_manager import BinanceAPIManager
 from .binance_stream_manager import BinanceOrder
